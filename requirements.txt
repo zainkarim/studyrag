@@ -6,4 +6,6 @@ chromadb
 pypdf
 sentence-transformers
 openai
+langchain-openai
+python-dotenv
 streamlit
