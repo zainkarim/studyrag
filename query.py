@@ -22,8 +22,9 @@ PROMPT = ChatPromptTemplate.from_messages([
 ])
 
 
-def query(question: str, k: int = 4) -> dict:
-    embedding = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
+def query(question: str, k: int = 4, embedding=None) -> dict:
+    if embedding is None:
+        embedding = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
     db = Chroma(persist_directory=CHROMA_DIR, embedding_function=embedding)
     docs = db.similarity_search(question, k=k)
 

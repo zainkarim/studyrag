@@ -6,6 +6,20 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_community.vectorstores import Chroma
 
+CHROMA_DIR = "./chroma_db"
+
+
+def ingest_file(file_path: str, embedding) -> int:
+    """Load one PDF or .txt file, chunk it, add to ChromaDB. Returns chunk count."""
+    if file_path.lower().endswith(".pdf"):
+        docs = PyPDFLoader(file_path).load()
+    else:
+        docs = TextLoader(file_path).load()
+    splitter = RecursiveCharacterTextSplitter(chunk_size=500, chunk_overlap=50)
+    chunks = splitter.split_documents(docs)
+    Chroma.from_documents(chunks, embedding, persist_directory=CHROMA_DIR)
+    return len(chunks)
+
 
 def load_documents(docs_dir: str) -> list:
     docs = []
@@ -33,24 +47,24 @@ def main():
     if not os.path.isdir(docs_dir):
         raise SystemExit(f"Directory not found: {docs_dir}")
 
-    print(f"Loading documents from {docs_dir} ...")
-    docs = load_documents(docs_dir)
-    if not docs:
+    files = [
+        f for f in os.listdir(docs_dir)
+        if f.lower().endswith((".pdf", ".txt"))
+        and os.path.isfile(os.path.join(docs_dir, f))
+    ]
+    if not files:
         raise SystemExit("No PDF or .txt files found in the specified directory.")
-
-    splitter = RecursiveCharacterTextSplitter(chunk_size=500, chunk_overlap=50)
-    chunks = splitter.split_documents(docs)
 
     print("Embedding chunks (this may take a moment on first run) ...")
     embedding = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
 
-    Chroma.from_documents(chunks, embedding, persist_directory="./chroma_db")
+    total_chunks = 0
+    for fname in files:
+        total_chunks += ingest_file(os.path.join(docs_dir, fname), embedding)
 
-    # source files are tracked via Document metadata
-    sources = {doc.metadata.get("source", "") for doc in docs}
     print(
-        f"Loaded {len(sources)} document(s) → {len(chunks)} chunk(s) "
-        f"→ persisted to ./chroma_db"
+        f"Loaded {len(files)} document(s) → {total_chunks} chunk(s) "
+        f"→ persisted to {CHROMA_DIR}"
     )
 
 
