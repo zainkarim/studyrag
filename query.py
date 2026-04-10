@@ -8,6 +8,7 @@ from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_community.vectorstores import Chroma
 from langchain_openai import ChatOpenAI
 from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.messages import HumanMessage, AIMessage
 
 
 CHROMA_DIR = "./chroma_db"
@@ -19,6 +20,25 @@ PROMPT = ChatPromptTemplate.from_messages([
      "\"I don't have enough information to answer that.\"\n\n"
      "Context:\n{context}"),
     ("human", "{input}"),
+])
+
+CONDENSE_PROMPT = ChatPromptTemplate.from_messages([
+    ("system",
+     "Given the conversation history and a follow-up question, "
+     "rephrase the follow-up as a self-contained standalone question. "
+     "Return ONLY the rephrased question, nothing else."),
+    ("placeholder", "{history}"),
+    ("human", "{question}"),
+])
+
+ANSWER_PROMPT = ChatPromptTemplate.from_messages([
+    ("system",
+     "Use the following excerpts from course notes to answer the question. "
+     "If the answer is not in the excerpts, say "
+     "\"I don't have enough information to answer that.\"\n\n"
+     "Context:\n{context}"),
+    ("placeholder", "{history}"),
+    ("human", "{question}"),
 ])
 
 
@@ -33,6 +53,54 @@ def query(question: str, k: int = 4, embedding=None) -> dict:
 
     llm = ChatOpenAI(model="gpt-3.5-turbo", temperature=0)
     answer = llm.invoke(messages).content
+
+    return {"answer": answer, "source_documents": docs}
+
+
+def query_with_history(
+    question: str,
+    history: list,
+    k: int = 4,
+    embedding=None,
+) -> dict:
+    """
+    history: list of (human_str, ai_str) tuples from prior turns.
+    Returns {"answer": str, "source_documents": list}.
+    """
+    if embedding is None:
+        embedding = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
+    llm = ChatOpenAI(model="gpt-3.5-turbo", temperature=0)
+
+    # Build LangChain message objects from raw history tuples
+    def build_lc_history(history):
+        msgs = []
+        for human, ai in history:
+            msgs.append(HumanMessage(content=human))
+            msgs.append(AIMessage(content=ai))
+        return msgs
+
+    # Step 1: condense follow-up into standalone question (skip on first turn)
+    if history:
+        condense_messages = CONDENSE_PROMPT.format_messages(
+            history=build_lc_history(history),
+            question=question,
+        )
+        standalone = llm.invoke(condense_messages).content
+    else:
+        standalone = question
+
+    # Step 2: retrieve relevant chunks using the standalone question
+    db = Chroma(persist_directory=CHROMA_DIR, embedding_function=embedding)
+    docs = db.similarity_search(standalone, k=k)
+    context = "\n\n".join(doc.page_content for doc in docs)
+
+    # Step 3: generate answer with context + full history
+    answer_messages = ANSWER_PROMPT.format_messages(
+        context=context,
+        history=build_lc_history(history),
+        question=question,
+    )
+    answer = llm.invoke(answer_messages).content
 
     return {"answer": answer, "source_documents": docs}
 
